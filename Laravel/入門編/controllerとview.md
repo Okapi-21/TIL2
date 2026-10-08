@@ -175,9 +175,9 @@ Route::middleware('auth')->group(function () {
 ```php
 use Illuminate\Http\Request;
 
-public function download(Request $request, string $token, int $fileId): StreamedResponse
+public function index(Request $request): View
 {
-    // $request->ip() でアクセス元のIPアドレスを取得
+    // $request->input('keyword') で検索語を取得
     // $request->user() でログイン中のユーザーを取得
 }
 ```
@@ -201,8 +201,8 @@ public function download(Request $request, string $token, int $fileId): Streamed
 フォーム送信など、バリデーションが必要な場合に使う。`app/Http/Requests/` ディレクトリに自分でクラスを作成する。
 
 ```php
-// app/Http/Requests/StoreTransferRequest.php
-class StoreTransferRequest extends FormRequest
+// app/Http/Requests/StorePostRequest.php
+class StorePostRequest extends FormRequest
 {
     // このリクエストを許可するかどうか
     public function authorize(): bool
@@ -214,8 +214,8 @@ class StoreTransferRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'files' => ['required_without:file', 'array', 'min:1'],
-            'files.*' => ['required', 'file'],
+            'title' => ['required', 'string', 'max:255'],
+            'body' => ['required', 'string'],
         ];
     }
 
@@ -223,7 +223,7 @@ class StoreTransferRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'files.required_without' => 'ファイルを選択してください',
+            'title.required' => 'タイトルを入力してください',
         ];
     }
 }
@@ -232,19 +232,19 @@ class StoreTransferRequest extends FormRequest
 Controllerでは型宣言でカスタムRequestを指定する。Controllerに到達した時点で、バリデーションは完了済みになる。
 
 ```php
-use App\Http\Requests\StoreTransferRequest;
+use App\Http\Requests\StorePostRequest;
 
-public function store(StoreTransferRequest $request): RedirectResponse
+public function store(StorePostRequest $request): RedirectResponse
 {
     // ここに到達 = バリデーション成功済み
-    $request->file('files');  // 安心して値を取り出せる
+    $request->validated(); // 検証済みの値を取り出せる
 }
 ```
 
 FormRequest生成コマンド：
 
 ```
-php artisan make:request StoreTransferRequest
+php artisan make:request StorePostRequest
 ```
 
 ##### 使い分けの基準
@@ -263,7 +263,7 @@ php artisan make:request StoreTransferRequest
 ##### 継承の構造
 
 ```
-StoreTransferRequest（自分で作成）
+StorePostRequest（自分で作成）
     ↓ extends
 FormRequest（Laravel提供 / authorize, rules, messagesなどを持つ）
     ↓ extends
@@ -280,35 +280,35 @@ SymfonyRequest（Symfony提供 / HTTPリクエストの基盤）
 
 #### 最初に結論
 
-Bladeが`Transfer`モデルを自動的に探しているわけではない。
+Bladeが`Post`モデルを自動的に探しているわけではない。
 
-Controllerが`view()`の第2引数で`Transfer`オブジェクトを渡しているため、Blade内で`$transfer`として利用できる。
+Controllerが`view()`の第2引数で`Post`オブジェクトを渡しているため、Blade内で`$post`として利用できる。
 
 ```php
-public function show(Transfer $transfer): View
+public function show(Post $post): View
 {
-    return view('transfers.show', [
-        'transfer' => $transfer->load('files'),
+    return view('posts.show', [
+        'post' => $post->load('comments'),
     ]);
 }
 ```
 
 ```blade
-{{ $transfer->status }}
+{{ $post->title }}
 ```
 
 対応関係は次のとおり。
 
 ```text
 Controllerの配列キー                 Bladeの変数名
-'transfer' => $transfer        →     $transfer
-'message'  => $message         →     $message
+'post'    => $post           →     $post
+'message' => $message        →     $message
 ```
 
-`view('transfers.show', ...)`の`transfers.show`は、次のBladeファイルを示す。
+`view('posts.show', ...)`の`posts.show`は、次のBladeファイルを示す。
 
 ```text
-resources/views/transfers/show.blade.php
+resources/views/posts/show.blade.php
 ```
 
 一方、配列の値に渡せるものは`app/Models`配下のモデルだけではない。文字列、数値、配列、Collection、自作クラスのオブジェクトなど、PHPで扱える値を渡せる。
@@ -322,28 +322,28 @@ resources/views/transfers/show.blade.php
 
 #### リクエストから画面表示まで
 
-OneSendのTransfer詳細画面は、概ね次の順番で処理される。
+投稿詳細画面は、概ね次の順番で処理される。
 
 ```text
 ブラウザ
-  ↓ GET /transfers/1
+  ↓ GET /posts/1
 Route
-  ↓ TransferController@showを選択
+  ↓ PostController@showを選択
 ルートモデルバインディング
-  ↓ ID=1のTransferを取得
+  ↓ ID=1のPostを取得
 Controller
-  ↓ filesを読み込み、view()へ渡す
+  ↓ commentsを読み込み、view()へ渡す
 Blade
   ↓ HTMLへ変換
 ブラウザ
 ```
 
-ルートの`{transfer}`とController引数の`Transfer $transfer`が対応しているため、Laravelが対象モデルを検索する。
+ルートの`{post}`とController引数の`Post $post`が対応しているため、Laravelが対象モデルを検索する。
 
 ```php
-Route::get('/transfers/{transfer}', [TransferController::class, 'show']);
+Route::get('/posts/{post}', [PostController::class, 'show']);
 
-public function show(Transfer $transfer): View
+public function show(Post $post): View
 ```
 
 この検索でモデルが見つからない場合は、Controllerの処理へ入る前に404になる。
@@ -355,13 +355,13 @@ Bladeは独立したプログラミング言語ではなく、最終的にPHPへ
 例えば、次のBlade構文は、
 
 ```blade
-{{ $transfer->status }}
+{{ $post->title }}
 ```
 
 概念的には次のようなPHPへ変換される。
 
 ```php
-<?php echo e($transfer->status); ?>
+<?php echo e($post->title); ?>
 ```
 
 `e()`はHTMLエスケープを行う。ユーザー入力に`<script>`などが含まれていても、そのままHTMLとして実行されるのを防ぐ。
@@ -378,56 +378,72 @@ Bladeは独立したプログラミング言語ではなく、最終的にPHPへ
 | `@method('PATCH')` | HTMLフォームのPOSTをLaravel上でPATCHとして扱う |
 | `<x-primary-button>` | Bladeコンポーネントを呼び出す |
 
-### OneSendの公開状態表示を読み解く
+### 投稿の公開状態表示を読み解く
 
 ```blade
-@if ($transfer->expires_at && $transfer->expires_at->lte(now()))
-    <p>公開期限が終了しています。</p>
-@elseif ($transfer->status === \App\Models\Transfer::STATUS_ACTIVE)
-    {{-- 公開停止フォーム --}}
+@if ($post->status === \App\Models\Post::STATUS_PUBLISHED)
+    <p>公開中です。</p>
+@elseif ($post->status === \App\Models\Post::STATUS_DRAFT)
+    <p>下書きです。</p>
 @else
-    {{-- 再公開フォーム --}}
+    <p>非公開です。</p>
 @endif
 ```
 
 上から順番に判定する。
 
-1. `expires_at`が存在し、現在時刻以前なら「期限切れ」を表示する。
-2. 期限内で`status`が`active`なら「公開を停止」ボタンを表示する。
-3. それ以外、つまり停止中なら「再公開」ボタンを表示する。
+1. `status`が`published`なら「公開中」を表示する。
+2. `status`が`draft`なら「下書き」を表示する。
+3. それ以外なら「非公開」を表示する。
 
-`Transfer::STATUS_ACTIVE`はモデルに定義された定数である。
+`\App\Models\Post::STATUS_PUBLISHED`は、次の4要素に分けて読める。
+
+- 先頭の`\`：現在の名前空間ではなく、グローバル名前空間から探す
+- `App\Models\Post`：クラスの場所を省略せず表した完全修飾クラス名
+- `::`：クラスに定義された定数やstatic要素へアクセスする記号
+- `STATUS_PUBLISHED`：Postモデルに定義されたクラス定数
 
 ```php
-public const STATUS_ACTIVE = 'active';
+public const STATUS_PUBLISHED = 'published';
+public const STATUS_DRAFT = 'draft';
 ```
 
-文字列`'active'`を複数箇所へ直接書くより、タイプミスを減らし、意味を明確にできる。
+文字列`'published'`を複数箇所へ直接書くより、タイプミスを減らし、意味を明確にできる。
+
+PHPファイルで次の`use`宣言がある場合は、短いクラス名で書ける。
+
+```php
+use App\Models\Post;
+
+$post->status === Post::STATUS_PUBLISHED;
+```
+
+Blade内でも完全修飾クラス名は利用できる。ただし、表示条件が複雑になった場合は、モデルのメソッドやControllerで表示に必要な状態を準備し、Bladeを表示処理へ集中させる。
 
 ### 属性とリレーションをBladeから参照する
 
 ```blade
-{{ $transfer->status }}
+{{ $post->status }}
 
-@foreach ($transfer->files as $file)
-    {{ $file->file_name }}
+@foreach ($post->comments as $comment)
+    {{ $comment->body }}
 @endforeach
 ```
 
-- `$transfer->status`：`transfers.status`カラムに対応する属性
-- `$transfer->files`：`Transfer::files()`で定義したリレーションの取得結果
-- `$file->file_name`：`transfer_files.file_name`カラムに対応する属性
+- `$post->status`：`posts.status`カラムに対応する属性
+- `$post->comments`：`Post::comments()`で定義したリレーションの取得結果
+- `$comment->body`：`comments.body`カラムに対応する属性
 
 EloquentモデルはPHPのマジックメソッドを利用して、DBカラムやリレーションをプロパティのように参照できるようにしている。
 
-ただし、ViewでDB問い合わせを組み立てるのは避ける。Controllerで`load('files')`などを使って必要なデータを準備し、Bladeは表示の分岐に集中させる。
+ただし、ViewでDB問い合わせを組み立てるのは避ける。Controllerで`load('comments')`などを使って必要なデータを準備し、Bladeは表示の分岐に集中させる。
 
 ### Controllerで登場したメソッドと関数
 
 #### `abort_unless()`
 
 ```php
-abort_unless($transfer->user_id === auth()->id(), 403);
+abort_unless($post->user_id === auth()->id(), 403);
 ```
 
 Laravelのグローバルヘルパー関数で、「条件がtrueでなければ処理を中断する」という意味。
@@ -437,7 +453,7 @@ Laravelのグローバルヘルパー関数で、「条件がtrueでなければ
 条件がfalse → 指定されたHTTPエラーを返す
 ```
 
-この例では、Transferの所有者でない場合に403 Forbiddenを返す。
+この例では、Postの所有者でない場合に403 Forbiddenを返す。
 
 似た関数に`abort_if()`がある。
 
@@ -446,16 +462,16 @@ abort_if($user->isBlocked(), 403);       // 条件がtrueなら中断
 abort_unless($user->isOwner(), 403);     // 条件がfalseなら中断
 ```
 
-#### `unavailableResponse()`
+#### 独自のレスポンス生成メソッド
 
 ```php
-private function unavailableResponse(string $message, int $status): Response
+private function unpublishedResponse(string $message): Response
 ```
 
-これはLaravel標準メソッドではなく、OneSendの`TransferController`内で定義した独自メソッドである。
+これはLaravel標準メソッドではなく、アプリケーションの`PostController`内で定義した独自メソッドである。
 
 ```php
-return $this->unavailableResponse('公開期限が終了しています。', 410);
+return $this->unpublishedResponse('この投稿は非公開です。');
 ```
 
 `$this->`が付いているため、「現在のControllerオブジェクトが持つメソッドを呼ぶ」と読める。定義元が分からない場合は、まず同じクラス内をメソッド名で検索する。
@@ -464,26 +480,26 @@ return $this->unavailableResponse('公開期限が終了しています。', 410
 
 ```php
 return response()->view(
-    'transfers.unavailable',
+    'posts.unpublished',
     ['message' => $message],
-    $status,
+    403,
 );
 ```
 
 BladeをHTMLへ変換しつつ、HTTPステータスコードも指定してResponseを作る。
 
-通常の`view()`は画面テンプレートを返す。`response()->view()`は「画面の内容に加えて403や410などのHTTP情報も明示したい」ときに使う。
+通常の`view()`は画面テンプレートを返す。`response()->view()`は「画面の内容に加えて403や404などのHTTP情報も明示したい」ときに使う。
 
 #### `Storage::disk('local')`
 
 ```php
-Storage::disk('local')->exists($file->file_path);
-Storage::disk('local')->download($file->file_path, $file->file_name);
+Storage::disk('local')->exists($attachment->path);
+Storage::disk('local')->download($attachment->path, $attachment->original_name);
 ```
 
 `Storage`はLaravelのFacadeで、ファイル保存先を同じAPIで扱うための窓口である。
 
-`disk('local')`は`config/filesystems.php`の`local`設定を選択する。OneSendでは次の場所がルートになっている。
+`disk('local')`は`config/filesystems.php`の`local`設定を選択する。Laravel 13の標準設定では、private用のローカルディスクは次の場所をルートとして利用する。
 
 ```text
 storage/app/private
@@ -494,8 +510,8 @@ storage/app/private
 ### DBトランザクションとファイル保存の違い
 
 ```php
-$transfer = DB::transaction(function () {
-    // DBへの登録処理
+$post = DB::transaction(function () use ($validated) {
+    return Post::create($validated);
 });
 ```
 
@@ -507,13 +523,13 @@ $transfer = DB::transaction(function () {
 
 ただし、DBトランザクションが取り消せるのはDB操作だけである。Storageへ保存した実ファイルは自動では削除されない。
 
-そのためOneSendのアップロード処理では、DB登録に失敗したとき、`catch`内で保存済みファイルを明示的に削除している。
+DB操作とファイル保存を組み合わせる場合は、DB登録に失敗したときに、`catch`内で保存済みファイルを明示的に削除するなどの補償処理が必要になる。
 
 ### 未知のLaravelコードを読む手順
 
 未知のメソッドを見つけたら、次の順番で調べる。
 
-1. 左側の値を確認する。`$transfer->`、`Transfer::`、`Storage::`では探す場所が異なる。
+1. 左側の値を確認する。`$post->`、`Post::`、`Storage::`では探す場所が異なる。
 2. 同じクラス内に独自メソッドがないか検索する。
 3. 型宣言やIDE補完から、オブジェクトのクラスを確認する。
 4. Laravel公式ドキュメントで引数、戻り値、例外、副作用を確認する。
@@ -525,4 +541,3 @@ $transfer = DB::transaction(function () {
 - [Laravel 13.x Blade Templates](https://laravel.com/framework/docs/13.x/blade)
 - [Laravel 13.x Controllers](https://laravel.com/framework/docs/13.x/controllers)
 - [Laravel 13.x File Storage](https://laravel.com/framework/docs/13.x/filesystem)
-

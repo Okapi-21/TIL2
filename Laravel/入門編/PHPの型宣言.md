@@ -35,24 +35,24 @@ public function handle(): int           // 整数を返す
 | `View` | Bladeテンプレートの画面 | ページ表示（`return view('...')`） |
 | `RedirectResponse` | リダイレクト | フォーム送信後の画面遷移 |
 | `StreamedResponse` | ストリーム | ファイルダウンロード |
-| `Transfer` | 自分で定義したモデル | DB登録後に作成されたレコードを返す |
+| `Post` | 自分で定義したモデル | DB登録後に作成された投稿を返す |
 | `Collection` | Eloquentコレクション | 複数レコードの取得結果 |
 | `BelongsTo` | リレーション | モデル間の関連定義 |
 
-#### 具体例（OneSendプロジェクトより）
+#### Laravelアプリケーションでの具体例
 
 ```php
 // Viewを返す → 画面表示
 public function create(): View
 {
-    return view('transfers.create');
+    return view('posts.create');
 }
 
 // RedirectResponseを返す → フォーム送信後にリダイレクト
-public function store(StoreTransferRequest $request): RedirectResponse
+public function store(StorePostRequest $request): RedirectResponse
 {
-    // ... ファイル保存処理 ...
-    return redirect()->route('dashboard');
+    // ... 投稿保存処理 ...
+    return redirect()->route('posts.index');
 }
 
 // intを返す → コマンドの成功/失敗コード
@@ -77,9 +77,9 @@ public function rules(): array
 }
 
 // voidを返す → 内部処理のみ、何も返さない
-function ($transfers) use ($disk, &$deletedCount): void {
-    foreach ($transfers as $transfer) {
-        $transfer->delete();
+function ($posts) use (&$deletedCount): void {
+    foreach ($posts as $post) {
+        $post->delete();
         $deletedCount++;
     }
 }
@@ -92,13 +92,13 @@ function ($transfers) use ($disk, &$deletedCount): void {
 ```php
 public function download(
     Request $request,
-    string $token,
-    int $fileId,
+    string $slug,
+    int $attachmentId,
 ): StreamedResponse|Response
-// ↑ 引数の型                              ↑ 戻り値は2種類のどちらか
+// ↑ 引数の型                           ↑ 戻り値は2種類のどちらか
 ```
 
-これにより、「$token には文字列が来る」「$fileId には整数が来る」ことが保証される。
+これにより、「`$slug`には文字列が来る」「`$attachmentId`には整数が来る」ことが保証される。
 
 #### なぜ型宣言を書くのか
 
@@ -134,45 +134,45 @@ public function store(...): RedirectResponse
 
 ---
 
-### OneSendで使われているUnion型
+### Laravelアプリケーションで使われるUnion型
 
 Union型は、「複数の型のうち、いずれかを返す」と宣言する記法である。
 
 ```php
-public function share(string $token): View|Response
+public function show(string $slug): View|Response
 ```
 
 このメソッドは状況によって戻り値が変わる。
 
 ```text
-公開可能   → View
-期限切れ   → Response（410）
-公開停止中 → Response（403）
+閲覧可能       → View
+非公開の投稿   → Response（403）
+存在しない投稿 → Response（404）
 ```
 
-ダウンロードも同様である。
+ファイルを返す処理も同様である。
 
 ```php
 public function download(
     Request $request,
-    string $token,
-    int $fileId,
+    string $slug,
+    int $attachmentId,
 ): StreamedResponse|Response
 ```
 
 ```text
-ダウンロード可能 → StreamedResponse
-利用不可         → Response
+取得可能 → StreamedResponse
+利用不可 → Response
 ```
 
-型宣言によって、メソッドを読む人は「常にファイルが返るわけではない」と中身を読む前に分かる。
+型宣言によって、メソッドを読む人は「常に同じ種類のレスポンスが返るわけではない」と中身を読む前に分かる。
 
 ### nullable型とnull安全演算子は別物
 
 #### nullable型`?Response`
 
 ```php
-private function unavailableTransferResponse(Transfer $transfer): ?Response
+private function unpublishedPostResponse(Post $post): ?Response
 ```
 
 戻り値の`?Response`は次のUnion型と同じ意味である。
@@ -182,8 +182,8 @@ Response|null
 ```
 
 ```text
-利用不可 → Responseを返す
-利用可能 → nullを返す
+非公開 → Responseを返す
+公開中 → nullを返す
 ```
 
 これは「型宣言」の話である。
@@ -191,7 +191,7 @@ Response|null
 #### null安全演算子`?->`
 
 ```php
-$transfer->expires_at?->lte(now())
+$post->published_at?->lte(now())
 ```
 
 こちらの`?->`は、PHPのnull安全演算子である。
@@ -199,29 +199,29 @@ $transfer->expires_at?->lte(now())
 概念的には次の条件分岐を短く書いている。
 
 ```php
-if ($transfer->expires_at === null) {
+if ($post->published_at === null) {
     return null;
 }
 
-return $transfer->expires_at->lte(now());
+return $post->published_at->lte(now());
 ```
 
-`expires_at`が`null`なら、`lte()`を呼ばずに式全体が`null`になる。値が存在すれば`lte()`を呼ぶ。
+`published_at`が`null`なら、`lte()`を呼ばずに式全体が`null`になる。値が存在すれば`lte()`を呼ぶ。
 
 ```text
 ?Response  → nullを返してよいという型宣言
 ?->        → nullなら後続メソッドを呼ばない演算子
 ```
 
-### `expires_at`で`lte()`を呼べる理由
+### `published_at`で`lte()`を呼べる理由
 
-Transferモデルにはcastが定義されている。
+Postモデルにはcastが定義されている。
 
 ```php
 protected function casts(): array
 {
     return [
-        'expires_at' => 'datetime',
+        'published_at' => 'datetime',
     ];
 }
 ```
@@ -231,30 +231,30 @@ protected function casts(): array
 そのため、次のメソッドを呼べる。
 
 ```php
-$transfer->expires_at->lte(now())
+$post->published_at->lte(now())
 ```
 
 - `now()`：現在日時のCarbonオブジェクトを作るLaravelヘルパー
 - `lte()`：less than or equal、つまり「引数の日時以下か」を判定する
 
-公開期限の例では次の意味になる。
+予約公開の例では次の意味になる。
 
 ```text
-expires_at <= 現在日時
+published_at <= 現在日時
 ```
 
-つまり「公開期限が現在時刻以前なら期限切れ」である。
+つまり「公開日時が現在時刻以前なら公開可能な時刻に達している」と判断できる。
 
 ### 型を手掛かりにコードを読む
 
 不明なメソッドを見つけたら、最初に左側の値の型を確認する。
 
 ```php
-$transfer->expires_at?->lte(now());
+$post->published_at?->lte(now());
 ```
 
-1. `$transfer`は`Transfer`モデル。
-2. `expires_at`はcastによってCarbonまたは`null`。
+1. `$post`は`Post`モデル。
+2. `published_at`はcastによってCarbonまたは`null`。
 3. `lte()`はLaravel ControllerのメソッドではなくCarbonのメソッド。
 4. 結果は`bool`または`null`。
 
