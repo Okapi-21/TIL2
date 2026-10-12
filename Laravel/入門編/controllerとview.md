@@ -446,7 +446,7 @@ EloquentモデルはPHPのマジックメソッドを利用して、DBカラム�
 abort_unless($post->user_id === auth()->id(), 403);
 ```
 
-Laravelのグローバルヘルパー関数で、「条件がtrueでなければ処理を中断する」という意味。
+Laravelのグローバルヘルパー関数で、「**条件がtrueでなければ処理を中断する**」という意味。
 
 ```text
 条件がtrue  → 次の処理へ進む
